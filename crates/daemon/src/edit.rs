@@ -184,6 +184,7 @@ impl State {
             name: name.to_string(),
             dpi: None,
             polling_hz: None,
+            extra_buttons: false,
             controls: Vec::new(),
         });
         // Catches a mouse that is already in the config.

@@ -14,7 +14,7 @@ do not exist.
 - **Switches profiles automatically** when a chosen application takes focus.
 - **Records macros** from your keyboard and plays them once per press, while
   the button is held, or as an on/off toggle.
-- **Sets DPI and report rate** on supported Logitech mice.
+- **Sets DPI and report rate** on supported Logitech and Corsair mice.
 - **Works in games**, including Windows games running through Proton: the
   remapped input comes from an ordinary virtual device.
 - **Stays out of the way**: a small background service with a tray icon, and a
@@ -27,14 +27,16 @@ do not exist.
 | Button remapping, macros | Any Linux desktop with `uinput` (every mainstream kernel) |
 | Automatic profile switching | KDE Plasma 6 |
 | Tray icon | A desktop with StatusNotifierItem support (Plasma has it built in) |
-| DPI and report rate | A Logitech mouse that speaks HID++ 2.0 |
+| DPI and report rate | A Logitech mouse that speaks HID++ 2.0, or a Corsair M65 PRO RGB |
+| Remapping sniper and DPI buttons | A Corsair M65 PRO RGB |
 
 On other desktops everything except automatic switching works; you pick the
 profile by hand from the tray menu or with `mousekit profile <name>`.
 
 MouseKit has been developed and tested with a Logitech G502 X Lightspeed on
-CachyOS with Plasma 6 on Wayland. Other mice should work for remapping. Other
-setups are untested.
+CachyOS with Plasma 6 on Wayland, and a Corsair M65 PRO RGB has been tested
+too. Other mice should work for remapping. The Corsair M65 RGB Elite is
+supported in the code but untested. Other setups are untested.
 
 ## Install
 
@@ -146,7 +148,8 @@ settings window rewrites a file without its comments.
   mousekit` show what the service sees.
 - **A button does nothing when I capture it.** Some buttons, often the DPI
   and profile buttons, are handled inside the mouse and send nothing to the
-  computer in its default mode.
+  computer in its default mode. On a supported Corsair mouse, tick **Remap the
+  sniper and DPI buttons** on its page first.
 - **The profile does not switch.** Run `mousekit status` right after focusing
   the application. The recent windows list shows the window class MouseKit
   saw; it must match what the profile lists under "Applies to".

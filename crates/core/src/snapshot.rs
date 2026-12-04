@@ -57,6 +57,10 @@ pub struct HardwareInfo {
     pub polling_hz: u32,
     /// Every report rate the mouse accepts, ascending.
     pub polling_values: Vec<u32>,
+    /// Whether the mouse has buttons it normally handles itself that
+    /// mousekit can take over (see `DeviceConfig::extra_buttons`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_extra_buttons: bool,
 }
 
 impl HardwareInfo {
@@ -132,6 +136,7 @@ mod tests {
                         dpi_values: vec![800, 1600, 3200],
                         polling_hz: 1000,
                         polling_values: vec![125, 250, 500, 1000],
+                        has_extra_buttons: true,
                     }),
                 })
                 .collect(),

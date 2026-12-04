@@ -5,6 +5,7 @@
 //! is asleep), so none of it happens while the shared state is locked;
 //! otherwise mouse movement would stall behind it.
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use mousekit_core::{DeviceId, HardwareInfo};
@@ -16,11 +17,51 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 /// How many more attempts to make after the first, per connection.
 const RETRIES: u32 = 30;
 
+/// The mice whose buttons mousekit has taken over (by their IDs), so that
+/// every way of stopping can give them back. A static rather than part of
+/// `State`, so it works even when the state's lock is poisoned.
+static TAKEN_OVER: Mutex<Vec<Vec<DeviceId>>> = Mutex::new(Vec::new());
+
+/// Held for a whole round of taking over or giving back buttons, so two
+/// rounds cannot interleave and leave a mouse in the older state.
+static BUTTON_ROUND: Mutex<()> = Mutex::new(());
+
+fn record_taken_over(ids: &[DeviceId], taken_over: bool) {
+    let mut list = TAKEN_OVER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    list.retain(|entry| entry != ids);
+    if taken_over {
+        list.push(ids.to_vec());
+    }
+}
+
+/// Gives every taken-over mouse its buttons back. Called on every way out:
+/// quit, restart, a fatal error, a panic, Ctrl+C or logout. Blocks for a
+/// few milliseconds per mouse.
+pub(crate) fn give_back_all() {
+    let list = std::mem::take(
+        &mut *TAKEN_OVER
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    for ids in list {
+        if let Err(error) = mousekit_hw::give_back_extra_buttons(&ids) {
+            log(&format!(
+                "cannot give the mouse its own buttons back: {error} (unplug and replug it)"
+            ));
+        }
+    }
+}
+
 /// What to do to one mouse.
 #[derive(Default)]
 struct Wanted {
     dpi: Option<u32>,
     polling_hz: Option<u32>,
+    /// Take over (`true`) or give back (`false`) the mouse's own buttons;
+    /// `None` leaves them as they are.
+    extra_buttons: Option<bool>,
 }
 
 /// Opens the mouse, applies `wanted`, and returns the settings afterwards.
@@ -45,6 +86,12 @@ fn apply(ids: &[DeviceId], wanted: &Wanted) -> Result<Option<HardwareInfo>, Stri
             return Err(format!("this mouse does not support {hz} Hz"));
         }
         hardware.set_polling_hz(hz)?;
+    }
+    if let Some(take_over) = wanted.extra_buttons
+        && before.has_extra_buttons
+    {
+        hardware.set_extra_buttons(take_over)?;
+        record_taken_over(ids, take_over);
     }
     if wanted.dpi.is_none() && wanted.polling_hz.is_none() {
         return Ok(Some(before));
@@ -131,6 +178,7 @@ pub(crate) fn sync(shared: &Shared, device_index: usize) {
             Wanted {
                 dpi: device.dpi,
                 polling_hz: device.polling_hz,
+                extra_buttons: Some(wants_extra_buttons(&state, device_index)),
             },
             device.name.clone(),
         )
@@ -190,7 +238,12 @@ pub(crate) fn set(
             .ids
             .clone()
     };
-    let info = apply(&ids, &Wanted { dpi, polling_hz })?.ok_or(
+    let wanted = Wanted {
+        dpi,
+        polling_hz,
+        extra_buttons: None,
+    };
+    let info = apply(&ids, &wanted)?.ok_or(
         "DPI and report rate are not available for this mouse (not connected, or not supported)",
     )?;
 
@@ -204,4 +257,62 @@ pub(crate) fn set(
         dpi.map(|_| info.dpi),
         polling_hz.map(|_| info.polling_hz),
     )
+}
+
+/// Whether a mouse's own buttons should be taken over right now: the
+/// config asks for it and remapping is not paused. Paused means the mouse
+/// behaves exactly as without mousekit, DPI buttons included.
+fn wants_extra_buttons(state: &State, device_index: usize) -> bool {
+    !state.paused
+        && state
+            .loaded
+            .config
+            .devices
+            .get(device_index)
+            .is_some_and(|device| device.extra_buttons)
+}
+
+/// Takes over or gives back the buttons of every connected mouse that has
+/// them, to match the config and the paused state. Runs on its own thread
+/// (see `run_button_sync`), woken whenever either changes.
+pub(crate) fn sync_extra_buttons(shared: &Shared) {
+    let _round = BUTTON_ROUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let work: Vec<(Vec<DeviceId>, bool, String)> = {
+        let state = lock(shared);
+        state
+            .loaded
+            .config
+            .devices
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                state
+                    .hardware
+                    .get(*index)
+                    .is_some_and(|info| info.as_ref().is_some_and(|info| info.has_extra_buttons))
+            })
+            .map(|(index, device)| {
+                (
+                    device.ids.clone(),
+                    wants_extra_buttons(&state, index),
+                    device.name.clone(),
+                )
+            })
+            .collect()
+    };
+    for (ids, take_over, name) in work {
+        let result = mousekit_hw::open(&ids).and_then(|hardware| match hardware {
+            Some(mut hardware) => hardware.set_extra_buttons(take_over),
+            None => Ok(()),
+        });
+        match result {
+            Ok(()) => record_taken_over(&ids, take_over),
+            Err(error) => log(&format!(
+                "\"{name}\": cannot {} its own buttons: {error}",
+                if take_over { "take over" } else { "give back" }
+            )),
+        }
+    }
 }

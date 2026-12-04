@@ -47,6 +47,11 @@ pub struct DeviceConfig {
     pub dpi: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polling_hz: Option<u32>,
+    /// Take over the buttons the mouse normally handles itself (a Corsair
+    /// mouse's sniper and DPI buttons), so profiles can remap them. Only
+    /// has an effect on mice whose hardware backend supports it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra_buttons: bool,
     /// Written as repeated `[[device.control]]` blocks.
     #[serde(default, rename = "control")]
     pub controls: Vec<Control>,

@@ -94,6 +94,7 @@ pub(crate) enum Message {
     ApplyDpiDraft,
     SetDpi(u32),
     SetPollingHz(u32),
+    SetExtraButtons(bool),
     BeginRename(String),
     RenameChanged(String),
     CommitRename,
@@ -526,6 +527,14 @@ impl App {
             Message::SetPollingHz(hz) => {
                 if let Page::Device(index) = self.page {
                     self.act(|client| client.set_polling_hz(index, hz));
+                }
+            }
+            Message::SetExtraButtons(on) => {
+                if let Page::Device(index) = self.page
+                    && let Some(mut device) = self.device(index)
+                {
+                    device.extra_buttons = on;
+                    self.act(|client| client.save_device(index, &device));
                 }
             }
             Message::MoveControl(label, direction) => {

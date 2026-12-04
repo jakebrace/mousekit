@@ -97,6 +97,9 @@ pub(crate) struct State {
     pub started: Instant,
     /// Poked whenever a macro starts, so the macro timer wakes up.
     pub macro_wake: Sender<()>,
+    /// Poked whenever the config or the paused state changes, so mice whose
+    /// own buttons are taken over follow (`hardware::sync_extra_buttons`).
+    pub button_wake: Sender<()>,
     /// Poked whenever something the tray shows has changed.
     pub tray_refresh: Option<Sender<()>>,
 }
@@ -109,8 +112,16 @@ pub(crate) type Shared = Arc<Mutex<State>>;
 pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, State> {
     shared.lock().unwrap_or_else(|_| {
         log("internal error: a thread panicked; exiting so the mouse returns to normal");
-        std::process::exit(1);
+        exit(1);
     })
+}
+
+/// The only way the daemon ends: gives taken-over mouse buttons back to
+/// their mice first, then exits. Exiting closes every device, which drops
+/// the grabs.
+pub(crate) fn exit(code: i32) -> ! {
+    hardware::give_back_all();
+    std::process::exit(code);
 }
 
 pub(crate) fn log(message: &str) {
@@ -177,6 +188,7 @@ pub fn run() -> Result<(), String> {
     let hardware = loaded.config.devices.iter().map(|_| None).collect();
     let hardware_retry = loaded.config.devices.iter().map(|_| None).collect();
     let (macro_wake, macro_wakes) = mpsc::channel();
+    let (button_wake, button_wakes) = mpsc::channel();
     let mut state = State {
         loaded,
         engines,
@@ -196,6 +208,7 @@ pub fn run() -> Result<(), String> {
         out: Vec::new(),
         started: Instant::now(),
         macro_wake,
+        button_wake,
         tray_refresh: None,
     };
     state.apply_profile();
@@ -206,6 +219,9 @@ pub fn run() -> Result<(), String> {
 
     let timer_state = shared.clone();
     thread::spawn(move || run_macro_timer(timer_state, macro_wakes));
+    let button_state = shared.clone();
+    thread::spawn(move || run_button_sync(button_state, button_wakes));
+    handle_exits(shared.clone())?;
 
     service::serve(&connection, shared.clone())?;
     if isolated.is_none() {
@@ -217,6 +233,46 @@ pub fn run() -> Result<(), String> {
     }
 
     watch_for_mice(shared)
+}
+
+/// A mouse whose buttons are taken over must get them back however the
+/// daemon ends. Ctrl+C, logout (SIGTERM, SIGHUP) and a panic all go
+/// through [`exit`]. Only SIGKILL or a power cut cannot, and then the next
+/// start, or unplugging the mouse, gives them back.
+fn handle_exits(shared: Shared) -> Result<(), String> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        hardware::give_back_all();
+    }));
+
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])
+        .map_err(|error| format!("cannot watch for signals: {error}"))?;
+    thread::spawn(move || {
+        for (count, signal) in signals.forever().enumerate() {
+            if count == 0 {
+                log(&format!("signal {signal} received; stopping"));
+                // On its own thread, so a second signal still gets through
+                // if stopping cleanly hangs.
+                let shared = shared.clone();
+                thread::spawn(move || actions::quit(&shared));
+            } else {
+                exit(1);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Takes over or gives back mouse buttons whenever woken. Wakes that pile
+/// up while a round runs are handled by one more round.
+fn run_button_sync(shared: Shared, wakes: Receiver<()>) {
+    while wakes.recv().is_ok() {
+        while wakes.try_recv().is_ok() {}
+        hardware::sync_extra_buttons(&shared);
+    }
 }
 
 /// Plays macros: sleeps until the next macro step is due, performs it, and

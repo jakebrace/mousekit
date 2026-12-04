@@ -406,6 +406,19 @@ fn sensor_section<'a>(app: &'a App, device: &'a DeviceSnapshot) -> Element<'a, M
             .align_y(Alignment::Center),
         );
     }
+    if hardware.has_extra_buttons {
+        section = section
+            .push(
+                checkbox(device.config.extra_buttons)
+                    .label("Remap the sniper and DPI buttons")
+                    .on_toggle(Message::SetExtraButtons),
+            )
+            .push(hint(
+                "While this is on, the mouse leaves these buttons to mousekit: they no longer \
+                 change DPI, and they do nothing until a profile maps them. Use Capture buttons \
+                 to add them. Pausing or quitting mousekit gives them back to the mouse.",
+            ));
+    }
     section
         .push(hint(
             "These are stored in the config and re-applied each time the mouse connects. \

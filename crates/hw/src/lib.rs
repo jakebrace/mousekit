@@ -22,6 +22,12 @@ pub trait Hardware {
     fn set_dpi(&mut self, dpi: u32) -> Result<(), String>;
     /// Sets the report rate. `hz` must be one of the accepted values.
     fn set_polling_hz(&mut self, hz: u32) -> Result<(), String>;
+    /// Takes over the buttons the mouse normally handles itself, so they
+    /// arrive as ordinary input (`true`), or gives them back (`false`).
+    /// Only for mice whose `info()` says `has_extra_buttons`.
+    fn set_extra_buttons(&mut self, _take_over: bool) -> Result<(), String> {
+        Err("this mouse has no buttons to take over".into())
+    }
 }
 
 const LOGITECH: u16 = 0x046d;
@@ -64,6 +70,15 @@ pub fn corsair_button_test(
     print: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     corsair_nxp::button_test(id, phase_length, print)
+}
+
+/// Gives back the buttons of the mouse with one of these IDs, if mousekit
+/// took them over: the mouse handles them itself again. For shutting down.
+pub fn give_back_extra_buttons(ids: &[DeviceId]) -> Result<(), String> {
+    match open(ids)? {
+        Some(mut hardware) => hardware.set_extra_buttons(false),
+        None => Ok(()),
+    }
 }
 
 /// A read-only description of what the backend for this ID sees: its

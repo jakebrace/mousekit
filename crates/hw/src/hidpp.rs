@@ -152,6 +152,7 @@ impl Hardware for Hidpp {
             dpi_values,
             polling_hz,
             polling_values,
+            has_extra_buttons: false,
         })
     }
 

@@ -25,7 +25,7 @@ impl State {
             log(&format!(
                 "cannot write to the virtual device: {error}; exiting"
             ));
-            std::process::exit(1);
+            crate::exit(1);
         }
         self.out.clear();
     }
@@ -89,6 +89,9 @@ impl State {
         }
         self.paused = paused;
         log(if paused { "paused" } else { "resumed" });
+        // Paused means the mouse behaves as without mousekit, so it gets
+        // its own buttons back; resuming takes them over again.
+        let _ = self.button_wake.send(());
         self.notify_tray();
     }
 
@@ -168,6 +171,8 @@ impl State {
         }
         log("config reloaded");
         self.notify_tray();
+        // A mouse's "extra_buttons" setting may have changed.
+        let _ = self.button_wake.send(());
         Ok(reply.join("\n"))
     }
 
@@ -302,6 +307,8 @@ impl State {
         log("restarting to apply a changed list of mice");
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(150));
+            // The fresh copy takes them over again when it finds the mouse.
+            crate::hardware::give_back_all();
             // exec() replaces this process in place: same process ID, every
             // device closed (which drops the grabs), then a clean start.
             let error = match std::env::current_exe() {
@@ -310,7 +317,7 @@ impl State {
             };
             // Only reached if the restart could not happen.
             log(&format!("cannot restart: {error}; exiting"));
-            std::process::exit(1);
+            crate::exit(1);
         });
     }
 }
@@ -326,7 +333,6 @@ pub(crate) fn quit(shared: &Shared) {
     log("quit requested; exiting");
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(100));
-        // Exiting closes every device, which drops the grabs.
-        std::process::exit(0);
+        crate::exit(0);
     });
 }

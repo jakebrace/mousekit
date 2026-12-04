@@ -70,6 +70,11 @@ pub struct Key(pub u16);
 
 impl Key {
     pub const BTN_LEFT: Key = Key(0x110);
+    /// Mouse buttons 6 to 8. A mouse whose own buttons are taken over (see
+    /// `DeviceConfig::extra_buttons`) reports them as these.
+    pub const BTN_FORWARD: Key = Key(0x115);
+    pub const BTN_BACK: Key = Key(0x116);
+    pub const BTN_TASK: Key = Key(0x117);
 
     /// One past the highest key code the kernel defines (KEY_MAX is 0x2ff).
     const CODE_LIMIT: u16 = 0x300;

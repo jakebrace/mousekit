@@ -209,6 +209,7 @@ impl Hardware for CorsairNxp {
             dpi_values: protocol::dpi_values(self.max_dpi),
             polling_hz: ident.polling_hz.unwrap_or(0),
             polling_values: protocol::RATES_HZ.to_vec(),
+            has_extra_buttons: true,
         };
         self.last = Some(info.clone());
         Ok(info)
@@ -245,6 +246,25 @@ impl Hardware for CorsairNxp {
         self.reconnecting = true;
         if let Some(last) = &mut self.last {
             last.polling_hz = hz;
+        }
+        Ok(())
+    }
+
+    /// Software mode with every button routed as an ordinary HID button:
+    /// tested on the M65 PRO RGB, where DPI up, DPI down and sniper then
+    /// arrive as mouse buttons 6, 7 and 8 and the mouse's DPI stays put.
+    /// Hardware mode, which the mouse also starts in, gives them back.
+    fn set_extra_buttons(&mut self, take_over: bool) -> Result<(), String> {
+        if self.reconnecting {
+            // The mouse is reconnecting after a report rate change and
+            // starts in hardware mode; the next connect applies this.
+            return Ok(());
+        }
+        self.send(&protocol::set_software_mode(take_over))?;
+        if take_over {
+            self.send(&protocol::set_button_routing(
+                &[protocol::ROUTE_HID; protocol::ROUTED_BUTTONS],
+            ))?;
         }
         Ok(())
     }
@@ -342,10 +362,7 @@ pub(crate) fn button_test(
     print: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     let mut device = open(id)?.ok_or("no supported, connected Corsair mouse with that ID")?;
-    device.send(&protocol::set_software_mode(true))?;
-    device.send(&protocol::set_button_routing(
-        &[protocol::ROUTE_HID; protocol::ROUTED_BUTTONS],
-    ))?;
+    device.set_extra_buttons(true)?;
     let result = (|| {
         for button in ["sniper", "DPI up", "DPI down"] {
             let before = device.current_dpi()?;
@@ -359,7 +376,7 @@ pub(crate) fn button_test(
         }
         Ok::<(), String>(())
     })();
-    device.send(&protocol::set_software_mode(false))?;
+    device.set_extra_buttons(false)?;
     result?;
     print("\nback in hardware mode: the DPI buttons should change DPI again");
     Ok(())

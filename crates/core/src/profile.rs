@@ -128,6 +128,10 @@ pub struct ResolvedProfile {
     pub actions: HashMap<Trigger, Action>,
 }
 
+/// What taken-over buttons arrive as: a Corsair mouse in software mode
+/// reports its DPI up, DPI down and sniper buttons as mouse buttons 6 to 8.
+pub const EXTRA_BUTTONS: [Key; 3] = [Key::BTN_FORWARD, Key::BTN_BACK, Key::BTN_TASK];
+
 /// Builds the engine's table for one mouse.
 ///
 /// `overlay` is the profile for the focused app, layered over `default`: a
@@ -145,6 +149,15 @@ pub fn resolve(
 ) -> Result<(ResolvedProfile, Vec<String>), ConfigError> {
     let mut actions = HashMap::new();
     let mut warnings = Vec::new();
+
+    // Taken-over buttons used to do something inside the mouse and nothing
+    // on the computer, so unless a profile binds them they keep doing
+    // nothing, rather than reaching applications as unexpected buttons.
+    if device.extra_buttons {
+        for key in EXTRA_BUTTONS {
+            actions.insert(Trigger::Key(key), Action::Disabled);
+        }
+    }
 
     for profile in std::iter::once(default).chain(overlay) {
         for (label, binding) in &profile.bindings {
@@ -257,6 +270,41 @@ mod tests {
             resolved.actions[&Trigger::Key(key("BTN_SIDE"))],
             Action::Keys(vec![key("KEY_KP7")])
         );
+    }
+
+    #[test]
+    fn taken_over_buttons_do_nothing_unless_bound() {
+        let mut device = device();
+        device.extra_buttons = true;
+        device.controls.push(crate::config::Control {
+            label: "Sniper".into(),
+            event: Trigger::Key(Key::BTN_TASK),
+        });
+        let default = Profile::from_toml("name = \"Default\"").unwrap();
+        let game = Profile::from_toml(
+            "name = \"Game\"\n[bindings]\nSniper = { type = \"key\", keys = [\"KEY_KP7\"] }",
+        )
+        .unwrap();
+
+        let (resolved, _) = resolve(&device, &default, None, &[]).unwrap();
+        for key in EXTRA_BUTTONS {
+            assert_eq!(resolved.actions[&Trigger::Key(key)], Action::Disabled);
+        }
+        let (resolved, _) = resolve(&device, &default, Some(&game), &[]).unwrap();
+        assert_eq!(
+            resolved.actions[&Trigger::Key(Key::BTN_TASK)],
+            Action::Keys(vec![key("KEY_KP7")])
+        );
+        assert_eq!(
+            resolved.actions[&Trigger::Key(Key::BTN_BACK)],
+            Action::Disabled
+        );
+
+        // Without the setting the mouse handles those buttons itself and
+        // nothing is added.
+        device.extra_buttons = false;
+        let (resolved, _) = resolve(&device, &default, None, &[]).unwrap();
+        assert!(resolved.actions.is_empty());
     }
 
     #[test]
