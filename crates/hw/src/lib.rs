@@ -2,11 +2,15 @@
 //! and report rate. These are not input events, so the remapper cannot
 //! change them; they are set by vendor-specific commands.
 //!
-//! One backend exists so far: Logitech's HID++ 2.0 protocol, spoken
-//! directly over the mouse's hidraw node. Other vendors, or ratbagd, would
-//! be further implementations of [`Hardware`].
+//! Two backends exist, both spoken directly over the mouse's hidraw node:
+//! Logitech's HID++ 2.0, and Corsair's older "NXP" protocol (only for the
+//! mice listed in corsair_nxp.rs). Other vendors, or ratbagd, would be
+//! further implementations of [`Hardware`].
 
+mod corsair_nxp;
+mod corsair_protocol;
 mod hidpp;
+mod hidraw;
 mod protocol;
 
 use mousekit_core::{DeviceId, HardwareInfo};
@@ -25,7 +29,8 @@ const LOGITECH: u16 = 0x046d;
 /// Whether any backend could ever talk to a mouse with one of these IDs.
 /// When this is false there is no point in trying [`open`] again later.
 pub fn is_supported(ids: &[DeviceId]) -> bool {
-    ids.iter().any(|id| id.vendor == LOGITECH)
+    ids.iter()
+        .any(|id| id.vendor == LOGITECH || corsair_nxp::supports(*id))
 }
 
 /// Opens a hardware backend for the mouse with one of these IDs.
@@ -34,10 +39,26 @@ pub fn is_supported(ids: &[DeviceId]) -> bool {
 /// or no backend supports it. An error means it should have worked (a
 /// supported, connected mouse) but did not, typically a permission problem.
 pub fn open(ids: &[DeviceId]) -> Result<Option<Box<dyn Hardware>>, String> {
-    for id in ids.iter().filter(|id| id.vendor == LOGITECH) {
-        if let Some(device) = hidpp::open(*id)? {
+    for id in ids {
+        if id.vendor == LOGITECH {
+            if let Some(device) = hidpp::open(*id)? {
+                return Ok(Some(Box::new(device)));
+            }
+        } else if corsair_nxp::supports(*id)
+            && let Some(device) = corsair_nxp::open(*id)?
+        {
             return Ok(Some(Box::new(device)));
         }
     }
     Ok(None)
+}
+
+/// A read-only description of what the backend for this ID sees: its
+/// hidraw nodes and the raw answers it gets. For testing a mouse remotely.
+pub fn diagnose(id: DeviceId) -> String {
+    if corsair_nxp::supports(id) {
+        corsair_nxp::diagnose(id)
+    } else {
+        format!("no diagnostics for {id}; only Corsair mice have them so far\n")
+    }
 }

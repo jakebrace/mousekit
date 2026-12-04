@@ -1,15 +1,13 @@
 //! Talking HID++ 2.0 to a Logitech mouse through its hidraw node.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 use mousekit_core::{DeviceId, HardwareInfo};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-use crate::Hardware;
 use crate::protocol::{self, Reply};
+use crate::{Hardware, hidraw};
 
 /// How long to wait for the mouse to answer one request. A sleeping
 /// wireless mouse does not answer at all.
@@ -19,43 +17,18 @@ pub(crate) struct Hidpp {
     node: File,
 }
 
-/// The hidraw nodes belonging to a device ID, found through sysfs so nothing
-/// depends on hidraw numbering.
-fn nodes_for(id: DeviceId) -> Vec<PathBuf> {
-    let wanted = format!("{:08X}:{:08X}", id.vendor, id.product);
-    let Ok(entries) = fs::read_dir("/sys/class/hidraw") else {
-        return Vec::new();
-    };
-    let mut nodes: Vec<PathBuf> = entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let uevent = fs::read_to_string(entry.path().join("device/uevent")).ok()?;
-            // A line like "HID_ID=0003:0000046D:0000409F" (bus:vendor:product).
-            let hid_id = uevent
-                .lines()
-                .find_map(|line| line.strip_prefix("HID_ID="))?;
-            hid_id
-                .to_uppercase()
-                .ends_with(&wanted)
-                .then(|| PathBuf::from("/dev").join(entry.file_name()))
-        })
-        .collect();
-    nodes.sort();
-    nodes
-}
-
 /// Opens the first node of the device that answers HID++. A mouse on a
 /// cable has several hidraw nodes and only one of them speaks HID++.
 pub(crate) fn open(id: DeviceId) -> Result<Option<Hidpp>, String> {
     let mut denied = None;
-    for path in nodes_for(id) {
-        let node = match OpenOptions::new().read(true).write(true).open(&path) {
+    for path in hidraw::nodes_for(id) {
+        let node = match hidraw::open(&path) {
             Ok(node) => node,
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(hidraw::OpenError::Denied) => {
                 denied = Some(path);
                 continue;
             }
-            Err(_) => continue,
+            Err(hidraw::OpenError::Other) => continue,
         };
         let mut device = Hidpp { node };
         // Asking the root feature about itself is a harmless way to see
@@ -65,10 +38,7 @@ pub(crate) fn open(id: DeviceId) -> Result<Option<Hidpp>, String> {
         }
     }
     match denied {
-        Some(path) => Err(format!(
-            "no permission to open {} (the udev rule needs its hidraw line)",
-            path.display()
-        )),
+        Some(path) => Err(hidraw::denied_message(&path)),
         None => Ok(None),
     }
 }
@@ -81,40 +51,24 @@ impl Hidpp {
             .write_all(&request)
             .map_err(|error| format!("cannot write to the mouse: {error}"))?;
 
+        // The node also carries ordinary mouse reports; skip whatever is
+        // not our reply.
         let deadline = Instant::now() + REPLY_TIMEOUT;
-        let mut buffer = [0u8; 64];
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err("the mouse did not answer (is it asleep or switched off?)".into());
-            }
-            // The node also carries ordinary mouse reports, so wait with a
-            // timeout and skip whatever is not our reply.
-            let timeout = Timespec {
-                tv_sec: remaining.as_secs() as i64,
-                tv_nsec: remaining.subsec_nanos().into(),
-            };
-            let mut fds = [PollFd::new(&self.node, PollFlags::IN)];
-            let ready = poll(&mut fds, Some(&timeout))
-                .map_err(|error| format!("cannot wait for the mouse: {error}"))?;
-            if ready == 0 {
-                continue;
-            }
-            let length = self
-                .node
-                .read(&mut buffer)
-                .map_err(|error| format!("cannot read from the mouse: {error}"))?;
-            match protocol::classify(&buffer[..length], feature_index, function) {
-                Reply::Answer(payload) => return Ok(payload.to_vec()),
-                Reply::Error(code) => {
-                    return Err(format!(
-                        "the mouse refused the request: {}",
-                        protocol::error_text(code)
-                    ));
-                }
-                Reply::Unrelated => {}
-            }
-        }
+        let reply = hidraw::read_until(
+            &mut self.node,
+            deadline,
+            |report| match protocol::classify(report, feature_index, function) {
+                Reply::Answer(payload) => Some(Ok(payload.to_vec())),
+                Reply::Error(code) => Some(Err(format!(
+                    "the mouse refused the request: {}",
+                    protocol::error_text(code)
+                ))),
+                Reply::Unrelated => None,
+            },
+        )?;
+        reply.unwrap_or_else(|| {
+            Err("the mouse did not answer (is it asleep or switched off?)".into())
+        })
     }
 
     /// Where the mouse keeps a feature, or an error if it does not have it.

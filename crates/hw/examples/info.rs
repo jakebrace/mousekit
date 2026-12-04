@@ -1,12 +1,20 @@
 //! Prints the mouse's sensor settings. Read-only: changes nothing.
 //!
 //!     cargo run -p mousekit-hw --example info -- 046d:409f
+//!
+//! For a Corsair mouse it first prints what it finds on each hidraw node.
 
 fn main() {
-    let Some(id) = std::env::args().nth(1).and_then(|text| text.parse().ok()) else {
-        eprintln!("usage: info VENDOR:PRODUCT   (for example 046d:409f)");
+    let Some(id) = std::env::args()
+        .nth(1)
+        .and_then(|text| text.parse::<mousekit_core::DeviceId>().ok())
+    else {
+        eprintln!("usage: info VENDOR:PRODUCT   (for example 046d:409f or 1b1c:1b5a)");
         std::process::exit(2);
     };
+    if id.vendor == 0x1b1c {
+        print!("{}", mousekit_hw::diagnose(id));
+    }
     match mousekit_hw::open(&[id]) {
         Ok(Some(mut hardware)) => match hardware.info() {
             Ok(info) => {

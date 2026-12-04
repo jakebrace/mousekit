@@ -5,6 +5,8 @@
 #   - /dev/uinput, to create the virtual output device
 #   - every input node udev classifies as a mouse, to read and grab it
 #   - the hidraw nodes of Logitech devices, to set DPI and report rate
+#   - the hidraw nodes of the Corsair mice mousekit supports (M65 RGB Elite)
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1b5a", TAG+="uaccess"
