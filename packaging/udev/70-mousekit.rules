@@ -6,8 +6,13 @@
 #   - every input node udev classifies as a mouse, to read and grab it
 #   - the hidraw nodes of Logitech devices, to set DPI and report rate
 #   - the hidraw nodes of the Corsair mice mousekit supports (M65 PRO RGB, M65 RGB Elite)
+#   - the input nodes of those Corsair mice too: they declare 32 buttons, the
+#     kernel reports buttons above 16 as joystick buttons, and udev may then
+#     not classify the node as a mouse
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1b2e", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1b5a", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1b2e", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1b5a", TAG+="uaccess"

@@ -348,8 +348,8 @@ fn sensor_section<'a>(app: &'a App, device: &'a DeviceSnapshot) -> Element<'a, M
     let Some(hardware) = &device.hardware else {
         return section
             .push(hint(if device.connected {
-                "DPI and report rate cannot be read from this mouse. Only some Logitech mice \
-                 are supported so far."
+                "DPI and report rate cannot be read from this mouse. Only some Logitech and \
+                 Corsair mice are supported so far."
             } else {
                 "Connect the mouse to see its DPI and report rate."
             }))
