@@ -27,16 +27,83 @@ do not exist.
 | Button remapping, macros | Any Linux desktop with `uinput` (every mainstream kernel) |
 | Automatic profile switching | KDE Plasma 6 |
 | Tray icon | A desktop with StatusNotifierItem support (Plasma has it built in) |
-| DPI and report rate | A Logitech mouse that speaks HID++ 2.0, or a Corsair M65 PRO RGB |
-| Remapping sniper and DPI buttons | A Corsair M65 PRO RGB |
+| DPI and report rate | A supported mouse (see [Supported mice](#supported-mice)) |
+| Remapping sniper and DPI buttons | A supported Corsair mouse |
 
 On other desktops everything except automatic switching works; you pick the
 profile by hand from the tray menu or with `mousekit profile <name>`.
 
-MouseKit has been developed and tested with a Logitech G502 X Lightspeed on
-CachyOS with Plasma 6 on Wayland, and a Corsair M65 PRO RGB has been tested
-too. Other mice should work for remapping. The Corsair M65 RGB Elite is
-supported in the code but untested. Other setups are untested.
+MouseKit has been developed and tested on CachyOS with Plasma 6 on Wayland.
+Other setups are untested.
+
+## Supported mice
+
+**Button remapping, macros and profile switching work with any mouse.** They
+use the ordinary input events every mouse sends. The list below is only about
+the features that need the mouse's own protocol: DPI, report rate, and the
+buttons some mice handle internally.
+
+### Tested
+
+| Mouse | USB ID | DPI and report rate | Sniper and DPI buttons |
+| --- | --- | --- | --- |
+| Logitech G502 X Lightspeed (on its receiver) | `046d:409f` | Yes, 100 to 25600 DPI | No: taking over buttons is Corsair-only so far |
+| Corsair M65 PRO RGB (wired) | `1b1c:1b2e` | Yes, 100 to 12000 DPI | Yes |
+
+### Supported in the code, not yet tested
+
+| Mouse | USB ID | Notes |
+| --- | --- | --- |
+| Corsair M65 RGB Elite (wired) | `1b1c:1b5a` | Same protocol as the M65 PRO RGB, up to 18000 DPI |
+| Other Logitech mice | `046d:*` | MouseKit tries any Logitech mouse. DPI works if the mouse speaks HID++ 2.0 and has the adjustable DPI feature (`0x2201`); report rate if it also has `0x8060`. This should cover most Logitech G gaming mice, wired or on a Lightspeed receiver. |
+
+To check a Logitech mouse before setting anything, run the read-only test
+program from a source checkout with the mouse's USB ID (from `lsusb`); it
+prints the DPI and report rate choices, or says why it cannot:
+
+```sh
+cargo run -p mousekit-hw --example info -- 046d:XXXX
+```
+
+If [Solaar](https://github.com/pwr-Solaar/Solaar) is installed, `solaar show`
+lists the features: look for `ADJUSTABLE DPI` and `REPORT RATE`. Newer
+Logitech mice that only offer `EXTENDED ADJUSTABLE DPI` (`0x2202`) are not
+covered yet.
+
+### Likely to work once added
+
+These wired Corsair mice use the same protocol as the M65 PRO RGB, according
+to [ckb-next](https://github.com/ckb-next/ckb-next), but MouseKit does not
+accept them yet. Each needs its ID added to `crates/hw/src/corsair_nxp.rs` and
+to the udev rule, then a test. If you have one, open an issue with the output
+of `lsusb`.
+
+| Mouse | USB ID | Max DPI |
+| --- | --- | --- |
+| Corsair M65 RGB (original) | `1b1c:1b12` | 8200 |
+| Corsair Sabre RGB | `1b1c:1b14`, `1b19`, `1b2f`, `1b32` | 6400 to 10000 |
+| Corsair Scimitar RGB | `1b1c:1b1e` | 12000 |
+| Corsair Scimitar PRO RGB | `1b1c:1b3e` | 16000 |
+| Corsair Scimitar RGB Elite | `1b1c:1b8b` | 18000 |
+| Corsair Glaive RGB | `1b1c:1b34` | 16000 |
+| Corsair Glaive RGB PRO | `1b1c:1b74` | 16000 |
+| Corsair Harpoon RGB | `1b1c:1b3c` | 6000 |
+| Corsair Harpoon RGB PRO | `1b1c:1b75` | 12000 |
+| Corsair Katar | `1b1c:1b22` | 8000 |
+| Corsair Ironclaw RGB (wired) | `1b1c:1b5d` | 18000 |
+| Corsair Nightsword RGB | `1b1c:1b5c` | 18000 |
+
+Mice with many side buttons (the Scimitar's 12-button panel) may report their
+extra buttons differently once taken over; that part needs testing on the
+mouse itself.
+
+### Not supported
+
+- **Newer Corsair mice** use a different protocol ("Bragi"): the M55 RGB PRO,
+  Katar PRO and PRO XT, Dark Core RGB PRO, Ironclaw RGB Wireless, Harpoon RGB
+  Wireless, and the Bragi version of the Scimitar Elite (`1b1c:1be3`).
+- **Corsair wireless mice** on their receiver, and the old Corsair M95.
+- **Other brands**: no DPI or report rate support yet. Remapping still works.
 
 ## Install
 
