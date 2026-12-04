@@ -25,6 +25,8 @@ pub(crate) const CORSAIR: u16 = 0x1b1c;
 /// The mice this backend has been written for, with their highest DPI.
 /// Other NXP mice would likely work, but nobody has tried them.
 const MICE: &[(u16, u32)] = &[
+    // M65 PRO RGB, wired.
+    (0x1b2e, 12000),
     // M65 RGB Elite, wired.
     (0x1b5a, 18000),
 ];
@@ -233,6 +235,12 @@ pub(crate) fn diagnose(id: DeviceId) -> String {
 
 fn describe_node(path: &Path, out: &mut String) {
     use std::fmt::Write as _;
+    // The firmware version as USB reports it (bcdDevice), readable even if
+    // the mouse never answers. Before 1.20 the mouse takes commands as
+    // control transfers, which this backend does not send yet.
+    if let Some(version) = hidraw::usb_device_version(path) {
+        let _ = writeln!(out, "  USB device version (firmware): {version}");
+    }
     let node = match hidraw::open(path) {
         Ok(node) => node,
         Err(hidraw::OpenError::Denied) => {

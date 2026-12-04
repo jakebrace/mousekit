@@ -45,6 +45,19 @@ pub(crate) fn report_descriptor(node: &Path) -> Option<Vec<u8>> {
     .ok()
 }
 
+/// The USB device's bcdDevice, such as "0305", for a hidraw node: the HID
+/// device's parent is the USB interface, whose parent is the USB device.
+pub(crate) fn usb_device_version(node: &Path) -> Option<String> {
+    let name = node.file_name()?;
+    let text = fs::read_to_string(
+        Path::new("/sys/class/hidraw")
+            .join(name)
+            .join("device/../../bcdDevice"),
+    )
+    .ok()?;
+    Some(text.trim().to_owned())
+}
+
 /// Why a node could not be opened.
 pub(crate) enum OpenError {
     /// The node exists but we may not open it: the udev rule is missing.

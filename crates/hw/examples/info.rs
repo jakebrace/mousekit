@@ -9,7 +9,7 @@ fn main() {
         .nth(1)
         .and_then(|text| text.parse::<mousekit_core::DeviceId>().ok())
     else {
-        eprintln!("usage: info VENDOR:PRODUCT   (for example 046d:409f or 1b1c:1b5a)");
+        eprintln!("usage: info VENDOR:PRODUCT   (for example 046d:409f or 1b1c:1b2e)");
         std::process::exit(2);
     };
     if id.vendor == 0x1b1c {

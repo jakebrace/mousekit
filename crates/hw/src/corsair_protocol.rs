@@ -1,5 +1,5 @@
 //! Corsair's "NXP" protocol (mice from about 2015 to 2019, such as the M65
-//! RGB Elite), as pure functions: building packets and taking replies apart.
+//! PRO RGB and M65 RGB Elite), as pure functions: building packets and taking replies apart.
 //! No device access here, so all of it is unit-tested.
 //!
 //! Every command is a fixed 64-byte packet on the mouse's vendor-specific
