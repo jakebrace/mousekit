@@ -1,6 +1,7 @@
 //! An experiment for the sniper and DPI buttons of a Corsair mouse: puts it
-//! in software mode, tries two ways of routing its buttons, prints which
-//! report each button press arrives in, and puts it back in hardware mode.
+//! in software mode with every button routed as an ordinary HID button,
+//! asks for each button in turn, prints which report its presses arrive in
+//! and whether the mouse's DPI changed, and puts it back in hardware mode.
 //!
 //!     cargo run -p mousekit-hw --example corsair_buttons -- 1b1c:1b2e
 //!
@@ -16,7 +17,7 @@ fn main() {
         eprintln!("usage: corsair_buttons VENDOR:PRODUCT   (for example 1b1c:1b2e)");
         std::process::exit(2);
     };
-    let result = mousekit_hw::corsair_button_test(id, Duration::from_secs(12), &mut |line| {
+    let result = mousekit_hw::corsair_button_test(id, Duration::from_secs(6), &mut |line| {
         println!("{line}")
     });
     if let Err(error) = result {

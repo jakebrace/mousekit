@@ -117,9 +117,8 @@ pub fn set_software_mode(software: bool) -> [u8; PACKET_LENGTH] {
 
 /// Report a button as an ordinary HID mouse button.
 pub const ROUTE_HID: u8 = 0x80;
-/// Report a button in Corsair's own report (ID 0x03) on the vendor
-/// interface.
-pub const ROUTE_CORSAIR: u8 = 0x40;
+// The other route, 0x40, reports a button in Corsair's own report (ID
+// 0x03) on the vendor interface instead.
 /// How many buttons the routing packet covers. Mouse buttons are numbered
 /// from 1: left, right, middle, back, forward, DPI up, DPI down, sniper.
 pub const ROUTED_BUTTONS: usize = 20;
@@ -237,7 +236,7 @@ mod tests {
     fn mode_and_routing_packets() {
         assert_eq!(set_software_mode(true)[..3], [0x07, 0x04, 0x02]);
         assert_eq!(set_software_mode(false)[..3], [0x07, 0x04, 0x01]);
-        let mut routes = [ROUTE_CORSAIR; ROUTED_BUTTONS];
+        let mut routes = [0x40; ROUTED_BUTTONS];
         routes[0] = ROUTE_HID;
         let routing = set_button_routing(&routes);
         assert_eq!(routing[..8], [0x07, 0x40, 20, 0x00, 1, 0x80, 2, 0x40]);

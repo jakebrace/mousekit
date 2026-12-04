@@ -332,39 +332,43 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// An experiment for finding out how the sniper and DPI buttons can reach
-/// mousekit: switches the mouse to software mode, tries one button routing
-/// per phase, and reports which report each button press shows up in. Puts
-/// the mouse back in hardware mode at the end.
+/// mousekit: switches the mouse to software mode with every button routed
+/// as an ordinary HID button, asks for one button at a time, and reports
+/// which report each press shows up in and whether the mouse's DPI changed.
+/// Puts the mouse back in hardware mode at the end.
 pub(crate) fn button_test(
     id: DeviceId,
     phase_length: Duration,
     print: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     let mut device = open(id)?.ok_or("no supported, connected Corsair mouse with that ID")?;
-    let mut all_hid = [protocol::ROUTE_HID; protocol::ROUTED_BUTTONS];
-    // ckb-next's choice: the first six as HID, the rest as Corsair reports.
-    let mut split = [protocol::ROUTE_CORSAIR; protocol::ROUTED_BUTTONS];
-    split[..6].fill(protocol::ROUTE_HID);
-    for (name, routes) in [
-        ("every button as a normal HID button", &mut all_hid),
-        ("extra buttons as Corsair reports", &mut split),
-    ] {
-        print(&format!(
-            "\n== {name}: press sniper, DPI up and DPI down, one at a time ({} s)",
-            phase_length.as_secs()
-        ));
-        device.send(&protocol::set_software_mode(true))?;
-        device.send(&protocol::set_button_routing(routes))?;
-        let result = watch_buttons(&mut device, phase_length, print);
-        if result.is_err() {
-            let _ = device.send(&protocol::set_software_mode(false));
+    device.send(&protocol::set_software_mode(true))?;
+    device.send(&protocol::set_button_routing(
+        &[protocol::ROUTE_HID; protocol::ROUTED_BUTTONS],
+    ))?;
+    let result = (|| {
+        for button in ["sniper", "DPI up", "DPI down"] {
+            let before = device.current_dpi()?;
+            print(&format!(
+                "\n== press and release {button}, twice, without moving the mouse ({} s)",
+                phase_length.as_secs()
+            ));
+            watch_buttons(&mut device, phase_length, print)?;
+            let after = device.current_dpi()?;
+            print(&format!("   mouse DPI before {before}, after {after}"));
         }
-        result?;
-    }
+        Ok::<(), String>(())
+    })();
     device.send(&protocol::set_software_mode(false))?;
+    result?;
     print("\nback in hardware mode: the DPI buttons should change DPI again");
     Ok(())
 }
+
+/// Mouse button names by bit, in the order the mouse numbers them.
+const BUTTON_NAMES: [&str; 8] = [
+    "left", "right", "middle", "back", "forward", "DPI up", "DPI down", "sniper",
+];
 
 /// Prints the button bytes of every mouse (0x01) or Corsair (0x03) report
 /// whose buttons differ from the last one of its kind. Movement alone is
@@ -385,14 +389,27 @@ fn watch_buttons(
         };
         let buttons = report.get(1..5).unwrap_or_default().to_vec();
         if last.get(&(index, report[0])) != Some(&buttons) {
+            let held: Vec<&str> = (0..32)
+                .filter(|bit| {
+                    buttons
+                        .get(bit / 8)
+                        .is_some_and(|byte| byte & (1 << (bit % 8)) != 0)
+                })
+                .map(|bit| BUTTON_NAMES.get(bit).copied().unwrap_or("unknown"))
+                .collect();
             print(&format!(
-                "{} {kind}: buttons {}",
+                "   {} {kind}: buttons {} (held: {})",
                 paths[index].display(),
                 buttons
                     .iter()
                     .map(|byte| format!("{byte:08b}"))
                     .collect::<Vec<_>>()
-                    .join(" ")
+                    .join(" "),
+                if held.is_empty() {
+                    "none".to_string()
+                } else {
+                    held.join(", ")
+                }
             ));
             last.insert((index, report[0]), buttons);
         }

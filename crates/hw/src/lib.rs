@@ -54,9 +54,9 @@ pub fn open(ids: &[DeviceId]) -> Result<Option<Box<dyn Hardware>>, String> {
 }
 
 /// Finds out how a Corsair mouse's sniper and DPI buttons can be read:
-/// switches it to software mode, tries each button routing for
-/// `phase_length`, prints which report each press shows up in, and puts the
-/// mouse back in hardware mode. Unplugging the mouse also restores
+/// switches it to software mode with every button routed as HID, asks for
+/// each button for `phase_length`, prints which report each press shows up
+/// in, and puts the mouse back in hardware mode. Unplugging the mouse also restores
 /// hardware mode if this is interrupted.
 pub fn corsair_button_test(
     id: DeviceId,
