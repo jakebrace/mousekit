@@ -84,13 +84,14 @@ pub(crate) fn denied_message(node: &Path) -> String {
     )
 }
 
-/// Reads reports until `accept` returns a value or `deadline` passes. The
-/// node also carries other reports (movement, buttons, other programs'
-/// replies), which `accept` should reject with `None`.
+/// Reads reports from any of `nodes` until `accept` returns a value or
+/// `deadline` passes. `accept` gets the index of the node each report came
+/// from. The nodes also carry other reports (movement, buttons, other
+/// programs' replies), which `accept` should reject with `None`.
 pub(crate) fn read_until<T>(
-    node: &mut File,
+    nodes: &mut [File],
     deadline: Instant,
-    mut accept: impl FnMut(&[u8]) -> Option<T>,
+    mut accept: impl FnMut(usize, &[u8]) -> Option<T>,
 ) -> Result<Option<T>, String> {
     let mut buffer = [0u8; 64];
     loop {
@@ -102,17 +103,29 @@ pub(crate) fn read_until<T>(
             tv_sec: remaining.as_secs() as i64,
             tv_nsec: remaining.subsec_nanos().into(),
         };
-        let mut fds = [PollFd::new(&*node, PollFlags::IN)];
+        let mut fds: Vec<PollFd> = nodes
+            .iter()
+            .map(|node| PollFd::new(node, PollFlags::IN))
+            .collect();
         let ready = poll(&mut fds, Some(&timeout))
             .map_err(|error| format!("cannot wait for the mouse: {error}"))?;
         if ready == 0 {
             continue;
         }
-        let length = node
-            .read(&mut buffer)
-            .map_err(|error| format!("cannot read from the mouse: {error}"))?;
-        if let Some(value) = accept(&buffer[..length]) {
-            return Ok(Some(value));
+        let ready: Vec<usize> = fds
+            .iter()
+            .enumerate()
+            .filter(|(_, fd)| !fd.revents().is_empty())
+            .map(|(index, _)| index)
+            .collect();
+        drop(fds);
+        for index in ready {
+            let length = nodes[index]
+                .read(&mut buffer)
+                .map_err(|error| format!("cannot read from the mouse: {error}"))?;
+            if let Some(value) = accept(index, &buffer[..length]) {
+                return Ok(Some(value));
+            }
         }
     }
 }

@@ -11,7 +11,7 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -49,7 +49,12 @@ fn max_dpi(id: DeviceId) -> Option<u32> {
 }
 
 pub(crate) struct CorsairNxp {
-    node: File,
+    /// The node commands are written to.
+    writer: File,
+    /// Every node of the mouse. A reply can arrive on another interface
+    /// than the one the command went out on, so all of them are read.
+    readers: Vec<File>,
+    reader_paths: Vec<PathBuf>,
     max_dpi: u32,
     /// The last settings read or set. After a report rate change the mouse
     /// reconnects and stops answering on this node, so these are returned
@@ -61,7 +66,7 @@ pub(crate) struct CorsairNxp {
 /// The vendor interface nodes of the mouse: the ones whose report
 /// descriptor declares Corsair's usage page. Writing commands to the
 /// ordinary mouse interface would do nothing useful.
-fn command_nodes(id: DeviceId) -> Vec<std::path::PathBuf> {
+fn command_nodes(id: DeviceId) -> Vec<PathBuf> {
     hidraw::nodes_for(id)
         .into_iter()
         .filter(|node| {
@@ -70,25 +75,55 @@ fn command_nodes(id: DeviceId) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// Opens every node of the mouse for reading.
+fn open_readers(id: DeviceId) -> Result<(Vec<File>, Vec<PathBuf>), String> {
+    let mut readers = Vec::new();
+    let mut paths = Vec::new();
+    for path in hidraw::nodes_for(id) {
+        match hidraw::open(&path) {
+            Ok(node) => {
+                readers.push(node);
+                paths.push(path);
+            }
+            Err(hidraw::OpenError::Denied) => return Err(hidraw::denied_message(&path)),
+            Err(hidraw::OpenError::Other) => {}
+        }
+    }
+    Ok((readers, paths))
+}
+
+/// Opens a command node as the writer, with every node as a reader.
+fn open_with_writer(path: &Path, id: DeviceId, max_dpi: u32) -> Result<CorsairNxp, String> {
+    let writer = match hidraw::open(path) {
+        Ok(node) => node,
+        Err(hidraw::OpenError::Denied) => return Err(hidraw::denied_message(path)),
+        Err(hidraw::OpenError::Other) => return Err(format!("cannot open {}", path.display())),
+    };
+    let (readers, reader_paths) = open_readers(id)?;
+    Ok(CorsairNxp {
+        writer,
+        readers,
+        reader_paths,
+        max_dpi,
+        last: None,
+        reconnecting: false,
+    })
+}
+
 pub(crate) fn open(id: DeviceId) -> Result<Option<CorsairNxp>, String> {
     let Some(max_dpi) = max_dpi(id) else {
         return Ok(None);
     };
     let mut denied = None;
     for path in command_nodes(id) {
-        let node = match hidraw::open(&path) {
-            Ok(node) => node,
-            Err(hidraw::OpenError::Denied) => {
-                denied = Some(path);
+        let mut device = match open_with_writer(&path, id, max_dpi) {
+            Ok(device) => device,
+            Err(error) => {
+                if error.starts_with("no permission") {
+                    denied = Some(error);
+                }
                 continue;
             }
-            Err(hidraw::OpenError::Other) => continue,
-        };
-        let mut device = CorsairNxp {
-            node,
-            max_dpi,
-            last: None,
-            reconnecting: false,
         };
         if device
             .ident()
@@ -98,28 +133,40 @@ pub(crate) fn open(id: DeviceId) -> Result<Option<CorsairNxp>, String> {
         }
     }
     match denied {
-        Some(path) => Err(hidraw::denied_message(&path)),
+        Some(error) => Err(error),
         None => Ok(None),
     }
 }
 
 impl CorsairNxp {
     fn send(&mut self, packet: &[u8; PACKET_LENGTH]) -> Result<(), String> {
-        self.node
+        self.writer
             .write_all(&protocol::frame(packet))
             .map_err(|error| format!("cannot write to the mouse: {error}"))?;
         thread::sleep(COMMAND_GAP);
         Ok(())
     }
 
-    /// Sends a read and waits for its reply.
-    fn read(&mut self, request: &[u8; PACKET_LENGTH]) -> Result<Vec<u8>, String> {
+    /// Sends a read and waits for its reply on any node. `seen` is called
+    /// with every report that arrives meanwhile, for diagnostics.
+    fn read_from(
+        &mut self,
+        request: &[u8; PACKET_LENGTH],
+        mut seen: impl FnMut(&Path, &[u8]),
+    ) -> Result<(PathBuf, Vec<u8>), String> {
         self.send(request)?;
         let deadline = Instant::now() + REPLY_TIMEOUT;
-        hidraw::read_until(&mut self.node, deadline, |report| {
-            protocol::answers(request, report).then(|| report.to_vec())
+        let paths = &self.reader_paths;
+        hidraw::read_until(&mut self.readers, deadline, |index, report| {
+            seen(&paths[index], report);
+            protocol::answers(request, report).then(|| (paths[index].clone(), report.to_vec()))
         })?
         .ok_or_else(|| "the mouse did not answer".into())
+    }
+
+    /// Sends a read and waits for its reply.
+    fn read(&mut self, request: &[u8; PACKET_LENGTH]) -> Result<Vec<u8>, String> {
+        self.read_from(request, |_, _| {}).map(|(_, reply)| reply)
     }
 
     fn ident(&mut self) -> Result<Ident, String> {
@@ -204,8 +251,9 @@ impl Hardware for CorsairNxp {
 }
 
 /// A read-only report of what this backend sees for a Corsair mouse, for
-/// someone testing a mouse that nobody here has: every hidraw node, whether
-/// it is the vendor interface, and the raw identification reply.
+/// someone testing a mouse that nobody here has: every hidraw node, the
+/// vendor interfaces' report descriptors, and for each vendor interface
+/// what arrives on any node after sending it the identification request.
 pub(crate) fn diagnose(id: DeviceId) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -213,9 +261,10 @@ pub(crate) fn diagnose(id: DeviceId) -> String {
     if nodes.is_empty() {
         let _ = writeln!(out, "no hidraw nodes for {id}");
     }
-    for path in nodes {
-        let vendor =
-            hidraw::report_descriptor(&path).is_some_and(|d| protocol::is_command_interface(&d));
+    let mut vendor_nodes = Vec::new();
+    for path in &nodes {
+        let descriptor = hidraw::report_descriptor(path).unwrap_or_default();
+        let vendor = protocol::is_command_interface(&descriptor);
         let _ = writeln!(
             out,
             "{}: {}",
@@ -227,55 +276,57 @@ pub(crate) fn diagnose(id: DeviceId) -> String {
             }
         );
         if vendor {
-            describe_node(&path, &mut out);
+            if let Some(version) = hidraw::usb_device_version(path) {
+                let _ = writeln!(out, "  USB device version (firmware): {version}");
+            }
+            let _ = writeln!(out, "  report descriptor: {}", hex(&descriptor));
+            vendor_nodes.push(path.clone());
+        }
+    }
+    let _ = writeln!(out, "(keep the mouse still: movement shows up below)");
+    for path in vendor_nodes {
+        let _ = writeln!(out, "sending identification to {}:", path.display());
+        let mut device = match open_with_writer(&path, id, 0) {
+            Ok(device) => device,
+            Err(error) => {
+                let _ = writeln!(out, "  {error}");
+                continue;
+            }
+        };
+        let mut shown = 0;
+        let result = device.read_from(&protocol::get_ident(), |from, report| {
+            if shown < 8 {
+                shown += 1;
+                let _ = writeln!(out, "  received on {}: {}", from.display(), hex(report));
+            }
+        });
+        match result {
+            Ok((from, reply)) => {
+                let _ = writeln!(out, "  identification reply came on {}", from.display());
+                if let Some(ident) = protocol::parse_ident(&reply) {
+                    let _ = writeln!(
+                        out,
+                        "  firmware {}, ID {:04x}:{:04x}, type {:#04x}, report rate {:?} Hz",
+                        protocol::firmware_text(ident.firmware),
+                        ident.vendor,
+                        ident.product,
+                        ident.device_type,
+                        ident.polling_hz
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = writeln!(out, "  no identification reply: {error}");
+            }
         }
     }
     out
 }
 
-fn describe_node(path: &Path, out: &mut String) {
-    use std::fmt::Write as _;
-    // The firmware version as USB reports it (bcdDevice), readable even if
-    // the mouse never answers. Before 1.20 the mouse takes commands as
-    // control transfers, which this backend does not send yet.
-    if let Some(version) = hidraw::usb_device_version(path) {
-        let _ = writeln!(out, "  USB device version (firmware): {version}");
-    }
-    let node = match hidraw::open(path) {
-        Ok(node) => node,
-        Err(hidraw::OpenError::Denied) => {
-            let _ = writeln!(out, "  {}", hidraw::denied_message(path));
-            return;
-        }
-        Err(hidraw::OpenError::Other) => {
-            let _ = writeln!(out, "  cannot open it");
-            return;
-        }
-    };
-    let mut device = CorsairNxp {
-        node,
-        max_dpi: 0,
-        last: None,
-        reconnecting: false,
-    };
-    match device.read(&protocol::get_ident()) {
-        Ok(reply) => {
-            let hex: Vec<String> = reply.iter().map(|byte| format!("{byte:02x}")).collect();
-            let _ = writeln!(out, "  identification reply: {}", hex.join(" "));
-            if let Some(ident) = protocol::parse_ident(&reply) {
-                let _ = writeln!(
-                    out,
-                    "  firmware {}, ID {:04x}:{:04x}, type {:#04x}, report rate {:?} Hz",
-                    protocol::firmware_text(ident.firmware),
-                    ident.vendor,
-                    ident.product,
-                    ident.device_type,
-                    ident.polling_hz
-                );
-            }
-        }
-        Err(error) => {
-            let _ = writeln!(out, "  no identification reply: {error}");
-        }
-    }
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }

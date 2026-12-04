@@ -55,9 +55,9 @@ impl Hidpp {
         // not our reply.
         let deadline = Instant::now() + REPLY_TIMEOUT;
         let reply = hidraw::read_until(
-            &mut self.node,
+            std::slice::from_mut(&mut self.node),
             deadline,
-            |report| match protocol::classify(report, feature_index, function) {
+            |_, report| match protocol::classify(report, feature_index, function) {
                 Reply::Answer(payload) => Some(Ok(payload.to_vec())),
                 Reply::Error(code) => Some(Err(format!(
                     "the mouse refused the request: {}",
