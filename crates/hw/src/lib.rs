@@ -53,6 +53,19 @@ pub fn open(ids: &[DeviceId]) -> Result<Option<Box<dyn Hardware>>, String> {
     Ok(None)
 }
 
+/// Finds out how a Corsair mouse's sniper and DPI buttons can be read:
+/// switches it to software mode, tries each button routing for
+/// `phase_length`, prints which report each press shows up in, and puts the
+/// mouse back in hardware mode. Unplugging the mouse also restores
+/// hardware mode if this is interrupted.
+pub fn corsair_button_test(
+    id: DeviceId,
+    phase_length: std::time::Duration,
+    print: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    corsair_nxp::button_test(id, phase_length, print)
+}
+
 /// A read-only description of what the backend for this ID sees: its
 /// hidraw nodes and the raw answers it gets. For testing a mouse remotely.
 pub fn diagnose(id: DeviceId) -> String {

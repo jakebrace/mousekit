@@ -16,6 +16,8 @@ const SET: u8 = 0x07;
 const GET: u8 = 0x0e;
 
 const FIELD_IDENT: u8 = 0x01;
+const FIELD_SPECIAL: u8 = 0x04;
+const FIELD_BUTTON_ROUTING: u8 = 0x40;
 const FIELD_POLL_RATE: u8 = 0x0a;
 const FIELD_MOUSE: u8 = 0x13;
 
@@ -104,6 +106,33 @@ pub fn set_stage(stage: u8) -> [u8; PACKET_LENGTH] {
 /// Sets the report interval. The mouse disconnects and reconnects after.
 pub fn set_poll_interval(ms: u8) -> [u8; PACKET_LENGTH] {
     packet(&[SET, FIELD_POLL_RATE, 0, 0, ms])
+}
+
+/// Who handles the sniper and DPI buttons. In hardware mode the mouse does
+/// (they change its DPI and send nothing); in software mode it leaves them
+/// to the host. The mouse starts in hardware mode when it powers on.
+pub fn set_software_mode(software: bool) -> [u8; PACKET_LENGTH] {
+    packet(&[SET, FIELD_SPECIAL, if software { 0x02 } else { 0x01 }])
+}
+
+/// Report a button as an ordinary HID mouse button.
+pub const ROUTE_HID: u8 = 0x80;
+/// Report a button in Corsair's own report (ID 0x03) on the vendor
+/// interface.
+pub const ROUTE_CORSAIR: u8 = 0x40;
+/// How many buttons the routing packet covers. Mouse buttons are numbered
+/// from 1: left, right, middle, back, forward, DPI up, DPI down, sniper.
+pub const ROUTED_BUTTONS: usize = 20;
+
+/// Says where each button's presses go, `routes[n]` for button n + 1.
+/// Only has an effect in software mode.
+pub fn set_button_routing(routes: &[u8; ROUTED_BUTTONS]) -> [u8; PACKET_LENGTH] {
+    let mut packet = packet(&[SET, FIELD_BUTTON_ROUTING, ROUTED_BUTTONS as u8, 0]);
+    for (index, route) in routes.iter().enumerate() {
+        packet[4 + index * 2] = index as u8 + 1;
+        packet[5 + index * 2] = *route;
+    }
+    packet
 }
 
 /// Whether `reply` answers the read `request`: it must echo the request's
@@ -202,6 +231,18 @@ mod tests {
             [0x0e, 0x13, 0xd3, 0x01]
         );
         assert_eq!(get_stage(Store::Live)[..4], [0x0e, 0x13, 0x02, 0x00]);
+    }
+
+    #[test]
+    fn mode_and_routing_packets() {
+        assert_eq!(set_software_mode(true)[..3], [0x07, 0x04, 0x02]);
+        assert_eq!(set_software_mode(false)[..3], [0x07, 0x04, 0x01]);
+        let mut routes = [ROUTE_CORSAIR; ROUTED_BUTTONS];
+        routes[0] = ROUTE_HID;
+        let routing = set_button_routing(&routes);
+        assert_eq!(routing[..8], [0x07, 0x40, 20, 0x00, 1, 0x80, 2, 0x40]);
+        assert_eq!(routing[42..44], [20, 0x40]);
+        assert!(routing[44..].iter().all(|byte| *byte == 0));
     }
 
     #[test]

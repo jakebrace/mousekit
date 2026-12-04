@@ -330,3 +330,73 @@ fn hex(bytes: &[u8]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// An experiment for finding out how the sniper and DPI buttons can reach
+/// mousekit: switches the mouse to software mode, tries one button routing
+/// per phase, and reports which report each button press shows up in. Puts
+/// the mouse back in hardware mode at the end.
+pub(crate) fn button_test(
+    id: DeviceId,
+    phase_length: Duration,
+    print: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let mut device = open(id)?.ok_or("no supported, connected Corsair mouse with that ID")?;
+    let mut all_hid = [protocol::ROUTE_HID; protocol::ROUTED_BUTTONS];
+    // ckb-next's choice: the first six as HID, the rest as Corsair reports.
+    let mut split = [protocol::ROUTE_CORSAIR; protocol::ROUTED_BUTTONS];
+    split[..6].fill(protocol::ROUTE_HID);
+    for (name, routes) in [
+        ("every button as a normal HID button", &mut all_hid),
+        ("extra buttons as Corsair reports", &mut split),
+    ] {
+        print(&format!(
+            "\n== {name}: press sniper, DPI up and DPI down, one at a time ({} s)",
+            phase_length.as_secs()
+        ));
+        device.send(&protocol::set_software_mode(true))?;
+        device.send(&protocol::set_button_routing(routes))?;
+        let result = watch_buttons(&mut device, phase_length, print);
+        if result.is_err() {
+            let _ = device.send(&protocol::set_software_mode(false));
+        }
+        result?;
+    }
+    device.send(&protocol::set_software_mode(false))?;
+    print("\nback in hardware mode: the DPI buttons should change DPI again");
+    Ok(())
+}
+
+/// Prints the button bytes of every mouse (0x01) or Corsair (0x03) report
+/// whose buttons differ from the last one of its kind. Movement alone is
+/// not printed.
+fn watch_buttons(
+    device: &mut CorsairNxp,
+    phase_length: Duration,
+    print: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let deadline = Instant::now() + phase_length;
+    let paths = device.reader_paths.clone();
+    let mut last: std::collections::HashMap<(usize, u8), Vec<u8>> = Default::default();
+    hidraw::read_until(&mut device.readers, deadline, |index, report| {
+        let kind = match report.first() {
+            Some(0x01) => "mouse report 0x01",
+            Some(0x03) => "Corsair report 0x03",
+            _ => return None::<()>,
+        };
+        let buttons = report.get(1..5).unwrap_or_default().to_vec();
+        if last.get(&(index, report[0])) != Some(&buttons) {
+            print(&format!(
+                "{} {kind}: buttons {}",
+                paths[index].display(),
+                buttons
+                    .iter()
+                    .map(|byte| format!("{byte:08b}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+            last.insert((index, report[0]), buttons);
+        }
+        None
+    })?;
+    Ok(())
+}
