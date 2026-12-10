@@ -13,7 +13,7 @@ use mousekit_core::{
 };
 
 use crate::keys::{self, KeyChoice};
-use crate::{App, Direction, Kind, Message, Page, kind_of};
+use crate::{App, Direction, Kind, Message, Page, ProfileTab, kind_of};
 
 const SIDEBAR_WIDTH: f32 = 230.0;
 const LABEL_WIDTH: f32 = 150.0;
@@ -472,10 +472,15 @@ fn profile_page<'a>(
             .spacing(10)
             .align_y(Alignment::Center),
         );
-        page = page.push(applies_to(app, snapshot, profile));
+        page = page.push(profile_tabs(app.profile_tab));
+        if app.profile_tab == ProfileTab::Apps {
+            return page.push(applies_to(app, snapshot, profile)).into();
+        }
     }
 
-    page = page.push(space().height(4)).push(heading("Buttons"));
+    if is_default {
+        page = page.push(space().height(4)).push(heading("Buttons"));
+    }
     let controls: Vec<_> = snapshot
         .devices
         .iter()
@@ -519,6 +524,29 @@ fn profile_page<'a>(
     page.into()
 }
 
+/// The tab bar of an app profile's page.
+fn profile_tabs(current: ProfileTab) -> Element<'static, Message> {
+    let tab = |label: &'static str, tab: ProfileTab| {
+        button(text(label))
+            .style(if tab == current {
+                button::primary
+            } else {
+                button::secondary
+            })
+            .on_press(Message::ShowProfileTab(tab))
+    };
+    column![
+        row![
+            tab("Buttons", ProfileTab::Buttons),
+            tab("Apps", ProfileTab::Apps)
+        ]
+        .spacing(6),
+        rule::horizontal(1),
+    ]
+    .spacing(0)
+    .into()
+}
+
 fn applies_to<'a>(
     app: &'a App,
     snapshot: &'a Snapshot,
@@ -555,16 +583,14 @@ fn applies_to<'a>(
         )));
     }
 
-    section = section.push(
-        button(if app.show_window_picker {
-            "Hide running apps"
-        } else {
-            "Add from running apps"
-        })
-        .on_press(Message::ToggleWindowPicker),
-    );
+    section = section
+        .push(space().height(6))
+        .push(heading("Running apps"))
+        .push(hint(
+            "Click Add next to an app to make this profile follow it.",
+        ));
 
-    if app.show_window_picker {
+    {
         let mut picker = column![].spacing(6);
         let mut listed: Vec<&str> = Vec::new();
         for window in &snapshot.windows {

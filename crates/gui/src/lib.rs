@@ -70,6 +70,15 @@ pub(crate) enum Kind {
     Macro,
 }
 
+/// The two halves of a profile's page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProfileTab {
+    /// What each mouse button does.
+    Buttons,
+    /// Which apps make the profile active.
+    Apps,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Direction {
     Up,
@@ -111,7 +120,7 @@ pub(crate) enum Message {
     DuplicateProfile,
     AskDeleteProfile,
     ConfirmDeleteProfile,
-    ToggleWindowPicker,
+    ShowProfileTab(ProfileTab),
     AddWindowClass(String),
     ClassDraftChanged(String),
     AddClassDraft,
@@ -178,7 +187,7 @@ pub(crate) struct App {
     pub new_profile_name: String,
     pub profile_name_draft: String,
     pub confirm_delete: bool,
-    pub show_window_picker: bool,
+    pub profile_tab: ProfileTab,
     pub class_draft: String,
     /// Label of the control whose shortcut editor is open.
     pub editing_keys: Option<String>,
@@ -208,7 +217,7 @@ impl App {
             new_profile_name: String::new(),
             profile_name_draft: String::new(),
             confirm_delete: false,
-            show_window_picker: false,
+            profile_tab: ProfileTab::Buttons,
             class_draft: String::new(),
             editing_keys: None,
             key_choices: combo_box::State::new(keys::main_key_choices()),
@@ -300,7 +309,7 @@ impl App {
         self.capture_log.clear();
         self.rename = None;
         self.confirm_delete = false;
-        self.show_window_picker = false;
+        self.profile_tab = ProfileTab::Buttons;
         self.class_draft.clear();
         self.editing_keys = None;
         self.dpi_draft.clear();
@@ -585,8 +594,8 @@ impl App {
                         self.new_profile_name.clear();
                         self.open(Page::Profile(name));
                         // A new profile does nothing until it knows which
-                        // app it is for, so offer the picker straight away.
-                        self.show_window_picker = true;
+                        // app it is for, so start on the app list.
+                        self.profile_tab = ProfileTab::Apps;
                     }
                 }
             }
@@ -618,7 +627,7 @@ impl App {
                     self.confirm_delete = false;
                 }
             }
-            Message::ToggleWindowPicker => self.show_window_picker = !self.show_window_picker,
+            Message::ShowProfileTab(tab) => self.profile_tab = tab,
             Message::AddWindowClass(class) => {
                 self.edit_profile(|profile| {
                     if !profile.matches.window_class.contains(&class) {
