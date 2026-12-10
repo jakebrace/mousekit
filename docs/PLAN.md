@@ -258,7 +258,8 @@ Build the headless daemon first and the GUI fourth: by the end of Milestone 2 yo
 | 5 | Macros | Recorder, editor, three playback modes | A recorded macro plays back with correct timing in all three modes |
 | 6 | DPI and polling | `hw` crate against ratbagd, controls on the device page | Changing DPI in the app changes it on the mouse and survives reboot |
 | 7 | Packaging | udev rule, AUR PKGBUILD, Flatpak manifest with first-run permission check, CI release builds | Clean install works from the AUR package and from the Flatpak on a fresh user account |
-| 8 | Polish and reach | Visual mouse picker, Hyprland and wlroots backends, X11 backend | Second compositor passes the Milestone 2 test |
+| 8 | GUI v2 ([issue #1](https://github.com/jakebrace/mousekit/issues/1)) | New-profile picker (running apps, installed apps from `.desktop` files, program file) that names the profile after the app; profile page split into Buttons and Apps tabs; step-by-step "Remap a button" flow (press the mouse button, choose what it does, press the key or record the macro, confirm); cleaned-up manual list; pressed-button highlight; clash warnings; then a clickable picture of each supported mouse (own drawings, top and side views) | A new profile for a new game, with three buttons remapped, can be made without typing a window class or visiting the mouse page |
+| 9 | Polish and reach | Hyprland and wlroots backends, X11 backend | Second compositor passes the Milestone 2 test |
 
 Milestone 0 can change the plan. If spike (b) shows unacceptable switch latency or misses fullscreen transitions, the focus design needs rethinking before any engine work.
 
